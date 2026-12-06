@@ -564,7 +564,7 @@ class Plugin(indigo.PluginBase):
             updatedStates = [
                 {'key': 'deviceIsOnline', 'value': True},
                 {'key': 'deviceStatus', 'value': "Starting Up"},
-                {'key': 'Master_Heater', 'value': "OFF" },
+                {'key': 'Master_Heater', 'value': False},
                 {'key': 'spa_in_use', 'value': False},
                 {'key': 'master_heater_timeON', 'value': "unknown"}
              #   {'key': 'master_heater_timeON_timer', 'value': 0},
