@@ -164,6 +164,7 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
     SUPERVISE_INTERVAL = 30         # seconds between connection health checks
     NO_FACADE_RECONNECT = 300       # rebuild the connection if the facade is gone this long
     QUICK_RETRY_DELAY = 15          # seconds before retrying a failed connect ourselves
+    PING_SUMMARY_INTERVAL = 600     # seconds between ping summary lines in the debug log
     QUICK_RETRY_MAX = 3             # consecutive quick retries before leaving it to geckolib's watchdog (120s)
 
     def __init__(self, plugin):
@@ -181,6 +182,9 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
         self._quick_retry_task = None
         self._quick_retries = 0
         self._download_started = None
+        self._pings_answered = 0
+        self._pings_missed = 0
+        self._ping_summary_at = t.monotonic()
         tune_geckolib()
 
     ############################################################################
@@ -343,6 +347,9 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
     # Events and observers (run on the loop thread)
 
     async def handle_event(self, event: GeckoSpaEvent, **kwargs) -> None:
+        if event in (GeckoSpaEvent.RUNNING_PING_RECEIVED, GeckoSpaEvent.RUNNING_PING_MISSED):
+            self._count_ping(event, kwargs)
+            return
         _LOGGER.debug(f"{event}: {kwargs}")
         if event == GeckoSpaEvent.CONNECTION_INITIAL_DATA_BLOCK_REQUEST:
             self._download_started = t.monotonic()
@@ -366,6 +373,22 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
             self._can_use_facade = False
         elif event == GeckoSpaEvent.CONNECTION_FINISHED and kwargs.get("facade") is None:
             self._schedule_quick_retry()
+
+    def _count_ping(self, event, kwargs):
+        """geckolib pings the in.touch module every 2s (it stops pushing changes without
+        that).  Count the replies instead of logging each one; log misses as they happen."""
+        if event == GeckoSpaEvent.RUNNING_PING_RECEIVED:
+            self._pings_answered += 1
+        else:
+            self._pings_missed += 1
+            _LOGGER.debug(f"Ping missed (last answered {kwargs.get('last_ping_at')}).")
+        if t.monotonic() - self._ping_summary_at >= self.PING_SUMMARY_INTERVAL:
+            _LOGGER.debug(
+                f"Pings in the last {self.PING_SUMMARY_INTERVAL // 60} minutes: "
+                f"{self._pings_answered} answered, {self._pings_missed} missed."
+            )
+            self._pings_answered = self._pings_missed = 0
+            self._ping_summary_at = t.monotonic()
 
     def _schedule_quick_retry(self):
         """After a failed connect, retry sooner than geckolib's 120s watchdog.
@@ -467,6 +490,7 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
             'key': item.key,
             'new_value': bool(item.is_on),
             'mode': str(item.mode) if device_type == "geckoSpaPump" else None,
+            'spa_in_use': self._spa_in_use(),
         })
         with self.data_lock:
             self.shared_data[f"{label}.{tag}"] = new_value
@@ -476,6 +500,13 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
         _LOGGER.debug(f"{prefix} {tag} changed from {old_value} to {new_value}")
         with self.data_lock:
             self.shared_data[f"{prefix}.{tag}"] = new_value
+
+    def _spa_in_use(self):
+        """geckolib's Spa In Use: any pump, blower or light switched on by a user
+        (keypad, app or plugin).  Read from the user-demand values, so filter and
+        circulation cycles don't count."""
+        sensor = getattr(self.facade, "spa_in_use_sensor", None)
+        return bool(sensor.is_on) if sensor is not None else None
 
     def get_shared_data(self):
         with self.data_lock:
@@ -821,6 +852,12 @@ class Plugin(indigo.PluginBase):
             if mode is not None and "mode" in device.states and device.states.get("mode") != mode:
                 device.updateStateOnServer('mode', mode)
                 self.logger.info(f"Updated {device.name} mode to {mode}")
+        in_use = update.get('spa_in_use')
+        if in_use is not None:
+            for device in indigo.devices.iter(filter="self"):
+                if device.deviceTypeId == "geckoSpaDevice" and device.states.get("spa_in_use") != in_use:
+                    device.updateStateOnServer('spa_in_use', in_use)
+                    self.logger.info(f"Updated {device.name} spa in use to {in_use}")
 
     def enqueue_update(self, update):
         self.update_queue.put(update)
