@@ -224,6 +224,61 @@
         <TriggerLabel>Reminder 6</TriggerLabel>
         <ControlPageLabel>Reminder 6</ControlPageLabel>
       </State>
+      <State id="reminder_rinse_filter_days">
+        <ValueType>Integer</ValueType>
+        <TriggerLabel>Rinse Filter: days until due (negative = overdue)</TriggerLabel>
+        <ControlPageLabel>Rinse Filter: days until due (negative = overdue)</ControlPageLabel>
+      </State>
+      <State id="reminder_clean_filter_days">
+        <ValueType>Integer</ValueType>
+        <TriggerLabel>Clean Filter: days until due (negative = overdue)</TriggerLabel>
+        <ControlPageLabel>Clean Filter: days until due (negative = overdue)</ControlPageLabel>
+      </State>
+      <State id="reminder_change_water_days">
+        <ValueType>Integer</ValueType>
+        <TriggerLabel>Change Water: days until due (negative = overdue)</TriggerLabel>
+        <ControlPageLabel>Change Water: days until due (negative = overdue)</ControlPageLabel>
+      </State>
+      <State id="reminder_check_spa_days">
+        <ValueType>Integer</ValueType>
+        <TriggerLabel>Check Spa: days until due (negative = overdue)</TriggerLabel>
+        <ControlPageLabel>Check Spa: days until due (negative = overdue)</ControlPageLabel>
+      </State>
+      <State id="circulating_pump_on">
+        <ValueType>Boolean</ValueType>
+        <TriggerLabel>Circulating Pump On?</TriggerLabel>
+        <ControlPageLabel>Circulating Pump On?</ControlPageLabel>
+      </State>
+      <State id="ozone_on">
+        <ValueType>Boolean</ValueType>
+        <TriggerLabel>Ozone On?</TriggerLabel>
+        <ControlPageLabel>Ozone On?</ControlPageLabel>
+      </State>
+      <State id="heating">
+        <ValueType>Boolean</ValueType>
+        <TriggerLabel>Heating?</TriggerLabel>
+        <ControlPageLabel>Heating?</ControlPageLabel>
+      </State>
+      <State id="smart_winter_active">
+        <ValueType>Boolean</ValueType>
+        <TriggerLabel>Smart Winter Mode Active?</TriggerLabel>
+        <ControlPageLabel>Smart Winter Mode Active?</ControlPageLabel>
+      </State>
+      <State id="smart_winter_risk">
+        <ValueType>String</ValueType>
+        <TriggerLabel>Smart Winter Mode Risk</TriggerLabel>
+        <ControlPageLabel>Smart Winter Mode Risk</ControlPageLabel>
+      </State>
+      <State id="filter_clean_active">
+        <ValueType>Boolean</ValueType>
+        <TriggerLabel>Filter Clean Cycle Active?</TriggerLabel>
+        <ControlPageLabel>Filter Clean Cycle Active?</ControlPageLabel>
+      </State>
+      <State id="filter_purge_active">
+        <ValueType>Boolean</ValueType>
+        <TriggerLabel>Filter Purge Cycle Active?</TriggerLabel>
+        <ControlPageLabel>Filter Purge Cycle Active?</ControlPageLabel>
+      </State>
     </States>
 
     <UiDisplayStateId>deviceStatus</UiDisplayStateId>
@@ -231,6 +286,13 @@
 
   <Device type="relay" id="geckoSpaPump" allowUserCreation="false">
       <Name>Gecko Spa Pump</Name>
+      <States>
+        <State id="mode">
+          <ValueType>String</ValueType>
+          <TriggerLabel>Pump Mode (OFF/LO/HI)</TriggerLabel>
+          <ControlPageLabel>Pump Mode</ControlPageLabel>
+        </State>
+      </States>
   </Device>
     <Device type="relay" id="geckoSpaBlower" allowUserCreation="false">
       <Name>Gecko Spa Blower</Name>

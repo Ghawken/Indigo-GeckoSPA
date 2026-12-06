@@ -97,5 +97,21 @@
         <Name>Reset Heater Timer</Name>
         <CallbackMethod>resetTimer</CallbackMethod>
     </Action>
+    <Action id="resetReminder" deviceFilter="self.geckoSpaDevice">
+        <Name>Reset Reminder</Name>
+        <ConfigUI>
+            <Field id="reminderType" type="menu">
+                <Label>Reminder:</Label>
+                <List class="self" method="actionReturnReminders" dynamicReload="true"/>
+            </Field>
+            <Field id="reminderDays" type="textfield" defaultValue="30">
+                <Label>Days until next due:</Label>
+            </Field>
+            <Field id="reminderHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Sets the spa's countdown for this reminder, as the in.touch app does after you've done the job.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>resetReminder</CallbackMethod>
+    </Action>
 </Actions>
 

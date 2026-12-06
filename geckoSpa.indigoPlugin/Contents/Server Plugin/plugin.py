@@ -41,6 +41,25 @@ COMMAND_TIMEOUT = 15
 # Pump mode names saved in actions by plugin versions using geckolib 0.4.x.
 LEGACY_PUMP_MODES = {"HIGH": "HI", "LOW": "LO"}
 
+# geckolib sensor accessor tag -> main spa device state.
+SENSOR_STATES = {
+    "CP": "circulating_pump_on",
+    "O3": "ozone_on",
+    "Heating": "heating",
+    "SwmActive": "smart_winter_active",
+    "SwmRisk": "smart_winter_risk",
+    "Clean": "filter_clean_active",
+    "Purge": "filter_purge_active",
+}
+
+# geckolib GeckoReminderType name -> main spa device state (days until due).
+REMINDER_STATES = {
+    "RINSE_FILTER": "reminder_rinse_filter_days",
+    "CLEAN_FILTER": "reminder_clean_filter_days",
+    "CHANGE_WATER": "reminder_change_water_days",
+    "CHECK_SPA": "reminder_check_spa_days",
+}
+
 # Indigo deviceTypeId -> label used for shared_data keys and log messages.
 ONOFF_DEVICE_TYPES = {
     "geckoSpaPump": "Pump",
@@ -372,6 +391,7 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
             'deviceTypeId': device_type,
             'key': item.key,
             'new_value': bool(item.is_on),
+            'mode': str(item.mode) if device_type == "geckoSpaPump" else None,
         })
         with self.data_lock:
             self.shared_data[f"{label}.{tag}"] = new_value
@@ -560,7 +580,7 @@ class Plugin(indigo.PluginBase):
 
         dev.stateListOrDisplayStateIdChanged()  # update  from device.xml info if changed
 
-        if dev.model == "Gecko Spa Device" or dev.model =="Gecko Main Spa Device":
+        if dev.deviceTypeId == "geckoSpaDevice":
             updatedStates = [
                 {'key': 'deviceIsOnline', 'value': True},
                 {'key': 'deviceStatus', 'value': "Starting Up"},
@@ -719,6 +739,10 @@ class Plugin(indigo.PluginBase):
             if device.states.get("onOffState") != new_value:
                 device.updateStateOnServer('onOffState', new_value)
                 self.logger.info(f"Updated {device.name} status to {new_value}")
+            mode = update.get('mode')
+            if mode is not None and "mode" in device.states and device.states.get("mode") != mode:
+                device.updateStateOnServer('mode', mode)
+                self.logger.info(f"Updated {device.name} mode to {mode}")
 
     def enqueue_update(self, update):
         self.update_queue.put(update)
@@ -836,8 +860,27 @@ class Plugin(indigo.PluginBase):
                 is_on = bool(item.is_on)
                 if device.states.get("onOffState") != is_on:
                     device.updateStateOnServer("onOffState", is_on)
+                if device.deviceTypeId == "geckoSpaPump" and "mode" in device.states:
+                    mode = str(item.mode)
+                    if device.states.get("mode") != mode:
+                        device.updateStateOnServer("mode", mode)
         except Exception:
             self.logger.exception(u"Error refreshing devices. Please check settings.")
+
+    @staticmethod
+    def _sensor_states(facade):
+        """Main device states from the spa's sensors and binary sensors, keyed by accessor tag."""
+        states = []
+        for sensor in [*facade.sensors, *facade.binary_sensors]:
+            accessor = getattr(sensor, "accessor", None)
+            state_id = SENSOR_STATES.get(getattr(accessor, "tag", None))
+            if state_id is None:
+                continue
+            if hasattr(sensor, "is_on") and state_id != "smart_winter_risk":
+                states.append({'key': state_id, 'value': bool(sensor.is_on)})
+            else:
+                states.append({'key': state_id, 'value': str(sensor.state)})
+        return states
 
     def _mark_spa_offline(self):
         status = str(self.myspa.status_sensor) if self.myspa.status_sensor is not None else "Not connected"
@@ -864,7 +907,7 @@ class Plugin(indigo.PluginBase):
             for device in indigo.devices.iter(filter="self"):
                 if self.myspa !=None:
                     if self.myspa.facade !=None:
-                        if device.model == "Gecko Spa Device" or device.model== "Gecko Main Spa Device":
+                        if device.deviceTypeId == "geckoSpaDevice":
                             self.logger.debug(u"Updating data...")
                             if self.myspa != None:
                                 pingstring = str(self.myspa.ping_sensor)
@@ -903,7 +946,9 @@ class Plugin(indigo.PluginBase):
                                     numpumps = len(self.myspa.facade.pumps)
                                     numblowers = len(self.myspa.facade.blowers)
                                     numlights = len(self.myspa.facade.lights)
-                                    spaisinuse = True
+                                    # True while any pump, blower or light is running (geckolib >= 1.0.1).
+                                    in_use_sensor = getattr(self.myspa.facade, "spa_in_use_sensor", None)
+                                    spaisinuse = bool(in_use_sensor.is_on) if in_use_sensor is not None else False
                                     now = datetime.datetime.now()
 
                                     # Format the datetime using %c
@@ -971,6 +1016,11 @@ class Plugin(indigo.PluginBase):
                                             x = x +1
                                             if x > 6:  # only 6 reminder fields in devices.
                                                 break
+                                        for reminder in self.myspa.facade.reminders_manager.reminders:
+                                            state_id = REMINDER_STATES.get(getattr(reminder.reminder_type, "name", ""))
+                                            if state_id is not None:
+                                                newstates.append({'key': state_id, 'value': int(reminder.days)})
+                                        newstates.extend(self._sensor_states(self.myspa.facade))
                                         # Only write states this device defines (e.g. a spa with more pumps
                                         # than pump_N_is_on states would otherwise fail the whole update).
                                         newstates = [state for state in newstates if state['key'] in device.states]
@@ -1094,7 +1144,7 @@ class Plugin(indigo.PluginBase):
     def updateTimers(self):
         self.logger.debug("24 hours gone by updating states")
         for device in indigo.devices.iter(filter="self"):
-            if device.model == "Gecko Spa Device" or device.model == "Gecko Main Spa Device":
+            if device.deviceTypeId == "geckoSpaDevice":
                 Devicecurrent_heater = float(device.states['master_heater_timeON_timer'])
                 self.heater_timer = t.time()  ## reset current timer in case running.
                 self.current_heater = 0  # Reset the cumulative heater time after 24 hours
@@ -1283,6 +1333,37 @@ class Plugin(indigo.PluginBase):
             self.logger.error("Set temperature: no temperature selected in action.")
             return
         self._set_target_temperature(f"set temperature {temp}", lambda heater: temp)
+
+    def actionReturnReminders(self, filter, valuesDict, typeId, targetId):
+        facade = self._menu_facade()
+        if facade is None:
+            return []
+        return [
+            (str(int(reminder.reminder_type)), str(reminder))
+            for reminder in facade.reminders_manager.reminders
+        ]
+
+    def resetReminder(self, pluginAction, device):
+        facade = self._connected_facade("reset reminder")
+        if facade is None:
+            return
+        try:
+            reminder_type = int(pluginAction.props.get("reminderType"))
+            days = int(str(pluginAction.props.get("reminderDays", "")).strip())
+        except (TypeError, ValueError):
+            self.logger.error("Reset Reminder: choose a reminder and enter a whole number of days.")
+            return
+        if not 1 <= days <= 999:
+            self.logger.error(f"Reset Reminder: days must be between 1 and 999 (got {days}).")
+            return
+        reminder = next((r for r in facade.reminders_manager.reminders if int(r.reminder_type) == reminder_type), None)
+        if reminder is None:
+            self.logger.error(f"Reset Reminder: reminder type {reminder_type} is not on this spa.")
+            return
+        self.myspa.run_command(
+            f"{reminder.description} reminder reset to {days} days",
+            lambda current: current.reminders_manager.set_reminder(reminder.reminder_type, days),
+        )
 
     def resetTimer(self, pluginAction, device):
         self.logger.debug("reset Heater Timer " + str(pluginAction))
