@@ -38,6 +38,9 @@ CLIENT_ID = "a2d936db-1123-eaed-82bc-b4225fa99739"
 # Seconds to wait for a single spa command (set mode, turn on, etc.) to complete.
 COMMAND_TIMEOUT = 15
 
+# Pump mode names saved in actions by plugin versions using geckolib 0.4.x.
+LEGACY_PUMP_MODES = {"HIGH": "HI", "LOW": "LO"}
+
 # Indigo deviceTypeId -> label used for shared_data keys and log messages.
 ONOFF_DEVICE_TYPES = {
     "geckoSpaPump": "Pump",
@@ -689,7 +692,8 @@ class Plugin(indigo.PluginBase):
         method = getattr(item, "async_turn_on" if turn_on else "async_turn_off", None)
         if method is not None:
             return method()
-        # geckolib 0.4.x pumps have no turn on/off: last mode is the highest speed, first is OFF.
+        # Fallback for objects without turn on/off (geckolib 0.4.x pumps): last mode is the
+        # highest speed, first is OFF.
         return item.async_set_mode(item.modes[-1] if turn_on else item.modes[0])
 
     def _connected_facade(self, description):
@@ -1200,6 +1204,8 @@ class Plugin(indigo.PluginBase):
             self.logger.error(f"Pump mode: Pump {index + 1} does not exist on this spa.")
             return
         modes = facade.pumps[index].modes
+        # geckolib 1.x uses the user-demand names (HI/LO); actions saved under 0.4.x may say HIGH/LOW.
+        mode = LEGACY_PUMP_MODES.get(mode, mode) if mode not in modes else mode
         if mode not in modes:
             self.logger.info(f"Selected Mode {mode}, not available for this pump.  Only these modes are available: {modes}")
             return
