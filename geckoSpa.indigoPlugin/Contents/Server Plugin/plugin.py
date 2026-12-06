@@ -366,7 +366,7 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
         """
         label = ONOFF_DEVICE_TYPES[device_type]
         tag = _sender_tag(sender)
-        _LOGGER.info(f"{label} {item.key} ({tag}) changed from {old_value} to {new_value}")
+        _LOGGER.debug(f"{label} {item.key} ({tag}) changed from {old_value} to {new_value}")
         self.plugin.enqueue_update({
             'type': 'onoff_changed',
             'deviceTypeId': device_type,
@@ -378,7 +378,7 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
 
     def _on_value_changed(self, prefix, item, sender, old_value, new_value):
         tag = _sender_tag(sender)
-        _LOGGER.info(f"{prefix} {tag} changed from {old_value} to {new_value}")
+        _LOGGER.debug(f"{prefix} {tag} changed from {old_value} to {new_value}")
         with self.data_lock:
             self.shared_data[f"{prefix}.{tag}"] = new_value
 
