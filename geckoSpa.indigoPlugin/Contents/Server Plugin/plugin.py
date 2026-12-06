@@ -85,6 +85,27 @@ def _sender_tag(sender):
     return type(sender).__name__
 
 
+# geckolib 1.x gives the initial status-block download (27 UDP segments relayed over
+# the in.touch RF link) PROTOCOL_TIMEOUT_IN_SECONDS * 3 in total: 12s by default.
+# 0.4.20 allowed up to ~40s (10 retries x 4s).  On this spa downloads take 4-8s when
+# they work, so 12s fails whenever a segment or two is lost.  10s gives the download
+# 30s (and reminders/pings 10s).  It only changes how long geckolib waits before
+# giving up; replies are still handled as soon as they arrive.
+PROTOCOL_TIMEOUT_IN_SECONDS = 10
+
+
+def tune_geckolib():
+    """Apply PROTOCOL_TIMEOUT_IN_SECONDS to geckolib's active and idle configs."""
+    try:
+        from geckolib import config as gecko_config
+        for config_class in (gecko_config._GeckoActiveConfig, gecko_config._GeckoIdleConfig):
+            config_class.PROTOCOL_TIMEOUT_IN_SECONDS = PROTOCOL_TIMEOUT_IN_SECONDS
+        gecko_config.GeckoConfig.PROTOCOL_TIMEOUT_IN_SECONDS = PROTOCOL_TIMEOUT_IN_SECONDS
+        _LOGGER.info(f"geckolib protocol timeout set to {PROTOCOL_TIMEOUT_IN_SECONDS}s.")
+    except Exception:
+        _LOGGER.warning("Could not adjust geckolib protocol timeout; using library default.", exc_info=True)
+
+
 ################################################################################
 class IndigoLogHandler(logging.Handler):
     def __init__(self, display_name, level=logging.NOTSET):
@@ -142,6 +163,8 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
     CONNECT_TIMEOUT = 300           # seconds to wait for the facade after locating
     SUPERVISE_INTERVAL = 30         # seconds between connection health checks
     NO_FACADE_RECONNECT = 300       # rebuild the connection if the facade is gone this long
+    QUICK_RETRY_DELAY = 15          # seconds before retrying a failed connect ourselves
+    QUICK_RETRY_MAX = 3             # consecutive quick retries before leaving it to geckolib's watchdog (120s)
 
     def __init__(self, plugin):
         _LOGGER.debug("PluginSpa Class init called")
@@ -155,6 +178,10 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
         self.data_lock = threading.Lock()
         self._stop_event = None             # asyncio.Event, created on the loop
         self._loop_ready = threading.Event()
+        self._quick_retry_task = None
+        self._quick_retries = 0
+        self._download_started = None
+        tune_geckolib()
 
     ############################################################################
     # Thread / loop lifecycle
@@ -196,6 +223,8 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
                 async with self:
                     if await self._async_connect():
                         await self._async_supervise()
+            except asyncio.TimeoutError:
+                _LOGGER.warning("Timed out connecting to the spa.  Restarting the connection.")
             except Exception:
                 _LOGGER.exception("Exception in spa connection.  Will retry.")
             self._can_use_facade = False
@@ -217,6 +246,9 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
 
     async def __aexit__(self, *exc_info):
         self._can_use_facade = False
+        if self._quick_retry_task is not None:
+            self._quick_retry_task.cancel()
+            self._quick_retry_task = None
         try:
             # Close the facade and spa transports before the library cancels its tasks.
             await self.async_reset()
@@ -312,14 +344,57 @@ class pluginSpa(GeckoAsyncSpaMan, Thread):
 
     async def handle_event(self, event: GeckoSpaEvent, **kwargs) -> None:
         _LOGGER.debug(f"{event}: {kwargs}")
-        if event == GeckoSpaEvent.CLIENT_FACADE_IS_READY:
+        if event == GeckoSpaEvent.CONNECTION_INITIAL_DATA_BLOCK_REQUEST:
+            self._download_started = t.monotonic()
+        elif event == GeckoSpaEvent.CONNECTION_SPA_COMPLETE and self._download_started:
+            _LOGGER.info(f"Spa status downloaded in {t.monotonic() - self._download_started:.1f}s.")
+            self._download_started = None
+        elif event == GeckoSpaEvent.CONNECTION_PROTOCOL_RETRY_TIME_EXCEEDED and self._download_started:
+            _LOGGER.warning(
+                f"Spa status download gave up after {t.monotonic() - self._download_started:.1f}s "
+                f"(limit {PROTOCOL_TIMEOUT_IN_SECONDS * 3}s).  The in.touch radio link may be dropping packets."
+            )
+            self._download_started = None
+        elif event == GeckoSpaEvent.CLIENT_FACADE_IS_READY:
             _LOGGER.info("Facade is ready. Waiting for devices to be initialized.")
             await self._wait_for_devices()
             _LOGGER.info("Devices are initialized. Setting up observers.")
             self.setup_observers()
             self._can_use_facade = True
+            self._quick_retries = 0
         elif event == GeckoSpaEvent.CLIENT_FACADE_TEARDOWN:
             self._can_use_facade = False
+        elif event == GeckoSpaEvent.CONNECTION_FINISHED and kwargs.get("facade") is None:
+            self._schedule_quick_retry()
+
+    def _schedule_quick_retry(self):
+        """After a failed connect, retry sooner than geckolib's 120s watchdog.
+
+        Runs as our own task: resetting from inside the library's connect task
+        would cancel the task doing the reset.
+        """
+        if self._quick_retries >= self.QUICK_RETRY_MAX:
+            _LOGGER.info(
+                f"Spa connection failed {self._quick_retries} times in a row.  "
+                "Leaving further retries to geckolib (every 2 minutes)."
+            )
+            return
+        if self._quick_retry_task is not None and not self._quick_retry_task.done():
+            return
+        self._quick_retries += 1
+        self._quick_retry_task = asyncio.get_running_loop().create_task(self._quick_retry())
+
+    async def _quick_retry(self):
+        await asyncio.sleep(self.QUICK_RETRY_DELAY)
+        if self.facade is not None or self._stop_event.is_set():
+            return
+        _LOGGER.info(
+            f"Spa connection failed.  Retrying ({self._quick_retries}/{self.QUICK_RETRY_MAX})..."
+        )
+        try:
+            await self.async_reset()   # back to IDLE: geckolib locates and connects again
+        except Exception:
+            _LOGGER.debug("Exception during quick retry reset", exc_info=True)
 
     async def _wait_for_devices(self, timeout=10):
         # Pumps are populated as the facade loads; don't wait forever for a spa with none.
@@ -468,6 +543,9 @@ class Plugin(indigo.PluginBase):
         self.plugin_file_handler.setFormatter(pfmt)
         self.plugin_file_handler.setLevel(self.fileloglevel)
         logging.getLogger("geckolib").addHandler(self.plugin_file_handler)
+        # Status block download detail (segments received / timeouts) for diagnosing
+        # connection failures.  Low volume: only logs while a block is being fetched.
+        logging.getLogger("geckolib.driver.async_spastruct").setLevel(logging.DEBUG)
 
         self._LOGGER = logging.getLogger("Plugin.SpaMan")
         self._LOGGER.setLevel(self.logLevel)
