@@ -154,6 +154,11 @@
         <TriggerLabel>Lights are On?</TriggerLabel>
         <ControlPageLabel>Lights are On?</ControlPageLabel>
       </State>
+      <State id="light_2_is_on">
+        <ValueType>Boolean</ValueType>
+        <TriggerLabel>Light 2 is On?</TriggerLabel>
+        <ControlPageLabel>Light 2 is On?</ControlPageLabel>
+      </State>
             <State id="current_temp">
         <ValueType>Float</ValueType>
         <TriggerLabel>Current Temp</TriggerLabel>

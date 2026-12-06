@@ -1,9 +1,9 @@
 <?xml version="1.0"?>
 <MenuItems>
 
-  <MenuItem id="refreshData">
-    <Name>Pump On...</Name>
-    <CallbackMethod>pumpON</CallbackMethod>
+  <MenuItem id="logSpaDetails">
+    <Name>Log Spa Details</Name>
+    <CallbackMethod>menuLogSpaDetails</CallbackMethod>
   </MenuItem>
 
   <MenuItem id="toggleDebug">

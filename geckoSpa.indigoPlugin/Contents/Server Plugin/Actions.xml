@@ -95,7 +95,7 @@
     </Action>
         <Action id="resetHeatertimer" deviceFilter="self.geckoSpaDevice">
         <Name>Reset Heater Timer</Name>
-        <CallbackMethod>resetHeater</CallbackMethod>
+        <CallbackMethod>resetTimer</CallbackMethod>
     </Action>
 </Actions>
 
