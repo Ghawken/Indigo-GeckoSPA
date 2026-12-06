@@ -1,2 +1,2 @@
-geckolib
+geckolib==0.4.20
 human_readable
